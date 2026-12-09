@@ -308,7 +308,11 @@ const guestNote = document.getElementById('guestNote');
 const guestStatus = document.getElementById('guestStatus');
 const guestNotes = document.getElementById('guestNotes');
 const guestFonts = ['apple', 'rock', 'me', 'craft'];
-let pendingNote = null;
+const fontNames = {apple: 'Homemade Apple', rock: 'Rock Salt', me: 'Just Me Again Down Here', craft: 'Crafty Girls'};
+const guestURL = 'https://ypgxavyvvqecsqfwsmrs.supabase.co/rest/v1/guestbook';
+const guestKey = 'sb_publishable_cm2j69zdOlNWQytpoTfvbQ_W6Xd5s03';
+let saving = false;
+let loadNumber = 0;
 function guestFont() {
   return guestForm.elements.font.value;
 }
@@ -318,45 +322,65 @@ function updateHandwriting() {
 }
 function showGuestNote(note) {
   const entry = document.createElement('div');
-  entry.className = 'guest-entry hand-' + (guestFonts.includes(note.font) ? note.font : 'apple');
+  const font = guestFonts.find(key => fontNames[key] === note.font) || 'apple';
+  entry.className = 'guest-entry hand-' + font;
   const message = document.createElement('div');
   message.textContent = note.message;
   const signature = document.createElement('div');
   signature.className = 'guest-signature';
   signature.textContent = '— ' + (note.name || 'Anonymous');
   entry.append(message, signature);
-  guestNotes.prepend(entry);
-  return entry;
+  guestNotes.append(entry);
 }
-guestIcon.addEventListener('click', () => { guestbook.showModal(); document.getElementById('guestbookClose').focus({preventScroll:true}); });
+async function loadGuestNotes() {
+  const number = ++loadNumber;
+  try {
+    const response = await fetch(guestURL + '?select=id,name,message,font,created_at&approved=eq.true&order=created_at.desc,id.desc', {
+      headers: {apikey: guestKey}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Unable to load notes');
+    const notes = await response.json();
+    if (number !== loadNumber) return;
+    guestNotes.replaceChildren();
+    notes.forEach(showGuestNote);
+  } catch (error) {
+    if (number === loadNumber) guestStatus.textContent = 'Could not load visitor records. Please try again.';
+  }
+}
+guestIcon.addEventListener('click', () => {
+  guestbook.showModal();
+  document.getElementById('guestbookClose').focus({preventScroll:true});
+  guestStatus.textContent = '';
+  loadGuestNotes();
+});
 document.getElementById('guestbookClose').addEventListener('click', () => guestbook.close());
 guestbook.addEventListener('click', event => { if (event.target === guestbook) guestbook.close(); });
 guestForm.addEventListener('change', updateHandwriting);
 updateHandwriting();
-guestForm.addEventListener('submit', event => {
+guestForm.addEventListener('submit', async event => {
   event.preventDefault();
-  if (!guestNote.value.trim()) return;
-  if (pendingNote) pendingNote.remove();
-  const note = {name: guestName.value.trim(), message: guestNote.value.trim(), font: guestFont()};
-  const entry = showGuestNote(note);
-  const undo = document.createElement('button');
-  undo.type = 'button';
-  undo.className = 'guest-undo';
-  undo.textContent = 'Undo';
-  undo.addEventListener('click', () => {
-    entry.remove();
-    guestName.value = note.name;
-    guestNote.value = note.message;
-    guestForm.elements.font.value = note.font;
-    updateHandwriting();
-    guestStatus.textContent = '';
-    pendingNote = null;
-  });
-  entry.append(undo);
-  pendingNote = undo;
-  guestForm.reset();
-  updateHandwriting();
+  if (saving || !guestNote.value.trim()) return;
+  const note = {name: guestName.value.trim(), message: guestNote.value.trim(), font: fontNames[guestFont()]};
+  const controls = Array.from(guestForm.elements).filter(control => !control.disabled);
+  saving = true;
+  controls.forEach(control => control.disabled = true);
   guestStatus.textContent = '';
+  try {
+    const response = await fetch(guestURL, {
+      method: 'POST',
+      headers: {apikey: guestKey, 'Content-Type': 'application/json', Prefer: 'return=minimal'},
+      body: JSON.stringify(note)
+    });
+    if (!response.ok) throw new Error('Unable to save note');
+    guestForm.reset();
+    updateHandwriting();
+    await loadGuestNotes();
+  } catch (error) {
+    guestStatus.textContent = 'Could not save your note. Please try again.';
+  } finally {
+    saving = false;
+    controls.forEach(control => control.disabled = false);
+  }
 });
 
 }
